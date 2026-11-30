@@ -7,12 +7,19 @@ smaller than in Production-Ready-Claude-Agent.
 Prompt caching is expressed as a hint (`TextPart.cache`) so callers don't depend on one
 provider. Providers that cache explicitly (Claude) place a cache breakpoint after a
 marked part; providers that cache automatically or not at all ignore the hint.
+
+Structured output is expressed as a pydantic model (`output_type`). Providers that can
+constrain decoding to a JSON schema (Claude) do so; `complete_structured` validates the
+reply against the model either way, so a provider without that feature still fails loudly
+instead of returning unparsed text.
 """
 
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
+
+from pydantic import BaseModel, ValidationError
 
 from core.errors import TransientError
 
@@ -72,8 +79,26 @@ class LLMResponse:
     unpriced_models: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class StructuredResponse[M: BaseModel]:
+    value: M
+    response: LLMResponse
+
+
 class TransientLLMError(TransientError):
     """A failure worth retrying later: rate limits, overload, timeouts, connection errors."""
+
+
+class StructuredOutputError(Exception):
+    """The reply to a structured request is not a valid instance of the requested model.
+
+    Raised on a refusal, a reply cut off by max_tokens, or JSON that fails validation. The
+    response is attached so its cost is still counted.
+    """
+
+    def __init__(self, message: str, response: LLMResponse) -> None:
+        super().__init__(message)
+        self.response = response
 
 
 class LLMClient(ABC):
@@ -86,4 +111,30 @@ class LLMClient(ABC):
         *,
         system: Content | None = None,
         max_tokens: int = 16000,
-    ) -> LLMResponse: ...
+        output_type: type[BaseModel] | None = None,
+    ) -> LLMResponse:
+        """One call. With `output_type`, ask the provider for JSON matching its schema."""
+
+    async def complete_structured[M: BaseModel](
+        self,
+        messages: Sequence[Message],
+        output_type: type[M],
+        *,
+        system: Content | None = None,
+        max_tokens: int = 16000,
+    ) -> StructuredResponse[M]:
+        """One call whose reply is parsed and validated as `output_type`."""
+        response = await self.complete(
+            messages, system=system, max_tokens=max_tokens, output_type=output_type
+        )
+        if response.stop_reason != "end":
+            raise StructuredOutputError(
+                f"no structured reply: stop reason {response.stop_reason!r}", response
+            )
+        try:
+            value = output_type.model_validate_json(response.text)
+        except ValidationError as exc:
+            raise StructuredOutputError(
+                f"reply is not a valid {output_type.__name__}: {exc}", response
+            ) from exc
+        return StructuredResponse(value=value, response=response)

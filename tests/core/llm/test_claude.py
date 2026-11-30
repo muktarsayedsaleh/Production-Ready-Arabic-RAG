@@ -7,8 +7,16 @@ import anthropic
 import httpx2
 import pytest
 from anthropic.types.beta import BetaMessage
+from pydantic import BaseModel, Field
 
-from core.llm import ClaudeClient, Message, TextPart, TransientLLMError
+from core.llm import (
+    ClaudeClient,
+    Message,
+    StructuredOutputError,
+    StructuredResponse,
+    TextPart,
+    TransientLLMError,
+)
 from core.llm.claude import FALLBACK_BETA
 
 
@@ -312,3 +320,78 @@ def test_client_errors_are_not_retried(status: int) -> None:
 def test_unpriced_model_fails_at_construction() -> None:
     with pytest.raises(ValueError, match="No pricing configured"):
         ClaudeClient(model="claude-unknown", client=FakeAnthropic(make_message()))  # type: ignore[arg-type]
+
+
+# Structured output.
+
+
+class Verdict(BaseModel):
+    supported: bool
+    reason: str = Field(min_length=3)
+
+
+def ask_structured(client: ClaudeClient) -> StructuredResponse[Verdict]:
+    return asyncio.run(
+        client.complete_structured([Message(role="user", content="Judge this.")], Verdict)
+    )
+
+
+def test_structured_request_sends_the_json_schema() -> None:
+    client, calls = make_client(make_message(text='{"supported": true, "reason": "yes"}'))
+
+    ask_structured(client)
+
+    output_config = calls.calls[0]["output_config"]
+    assert output_config["effort"] == "medium"
+    assert output_config["format"]["type"] == "json_schema"
+    schema = output_config["format"]["schema"]
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == {"supported", "reason"}
+    # Not accepted by structured outputs, so moved out of the schema and checked locally.
+    assert "minLength" not in schema["properties"]["reason"]
+
+
+def test_plain_request_sends_no_format() -> None:
+    client, calls = make_client(make_message())
+
+    ask(client)
+
+    assert "format" not in calls.calls[0]["output_config"]
+
+
+def test_structured_reply_is_parsed() -> None:
+    client, _ = make_client(make_message(text='{"supported": false, "reason": "لا يوجد دليل"}'))
+
+    result = ask_structured(client)
+
+    assert result.value == Verdict(supported=False, reason="لا يوجد دليل")
+    assert result.response.cost_usd > 0
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("not json", "not a valid Verdict"),
+        ('{"supported": true}', "not a valid Verdict"),
+        # Passes the API schema, fails the dropped min_length constraint.
+        ('{"supported": true, "reason": "ok"}', "not a valid Verdict"),
+    ],
+)
+def test_invalid_structured_reply_raises_with_the_response(text: str, match: str) -> None:
+    client, _ = make_client(make_message(text=text))
+
+    with pytest.raises(StructuredOutputError, match=match) as info:
+        ask_structured(client)
+
+    assert info.value.response.text == text
+    assert info.value.response.cost_usd > 0
+
+
+@pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])
+def test_structured_reply_must_be_complete(stop_reason: str) -> None:
+    client, _ = make_client(
+        make_message(text='{"supported": true, "reason": "yes"}', stop_reason=stop_reason)
+    )
+
+    with pytest.raises(StructuredOutputError, match=stop_reason):
+        ask_structured(client)

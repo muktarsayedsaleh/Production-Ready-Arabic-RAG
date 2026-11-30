@@ -1,4 +1,5 @@
-"""Claude implementation of `LLMClient`, with prompt caching and refusal fallbacks.
+"""Claude implementation of `LLMClient`, with prompt caching, refusal fallbacks and
+structured outputs.
 
 TODO: backport prompt caching (cache_control on marked parts) and cache-aware cost to
 Production-Ready-Claude-Agent, whose ClaudeClient sends no cache markers and prices only
@@ -11,7 +12,13 @@ from typing import Any, Literal, cast
 
 import anthropic
 from anthropic import AsyncAnthropic
-from anthropic.types.beta import BetaMessage, BetaMessageParam, BetaTextBlockParam
+from anthropic.types.beta import (
+    BetaMessage,
+    BetaMessageParam,
+    BetaOutputConfigParam,
+    BetaTextBlockParam,
+)
+from pydantic import BaseModel
 
 from core.llm.base import (
     Content,
@@ -76,10 +83,22 @@ class ClaudeClient(LLMClient):
         *,
         system: Content | None = None,
         max_tokens: int = 16000,
+        output_type: type[BaseModel] | None = None,
     ) -> LLMResponse:
         system_blocks = self._to_blocks(system) if system is not None else []
         message_params = [self._to_message_param(message) for message in messages]
         _check_breakpoints(system, messages)
+
+        output_config: BetaOutputConfigParam = {"effort": self._effort}
+        if output_type is not None:
+            # transform_schema adapts a pydantic schema to what structured outputs accept
+            # (additionalProperties: false everywhere; unsupported constraints such as
+            # minLength move into the description). complete_structured validates the
+            # reply against the full model afterwards.
+            output_config["format"] = {
+                "type": "json_schema",
+                "schema": anthropic.transform_schema(output_type),
+            }
 
         kwargs: dict[str, Any] = {}
         if system_blocks:
@@ -93,7 +112,7 @@ class ClaudeClient(LLMClient):
                 model=self._model,
                 max_tokens=max_tokens,
                 messages=message_params,
-                output_config={"effort": self._effort},
+                output_config=output_config,
                 **kwargs,
             )
         except anthropic.APIConnectionError as exc:

@@ -98,6 +98,54 @@ def test_rejects_non_positive_limits(judge_llm: FakeLLM, tmp_path: Path) -> None
         run(tmp_path, "--runs", "0")
 
 
+def test_gate_passes_when_every_mean_meets_its_minimum(
+    judge_llm: FakeLLM, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The fake judge finds no claims, so faithfulness has no scores to gate on.
+    monkeypatch.setenv("EVAL_MIN_FAITHFULNESS", "0")
+    get_settings.cache_clear()
+    code, report = run(tmp_path, "--runs", "1", "--gate")
+    assert code == 0
+    assert report["gate"]["passed"] is True
+    assert {check["metric"] for check in report["gate"]["checks"]} == {
+        "recall@k",
+        "mrr",
+        "answer_relevancy",
+        "correctness",
+        "context_recall",
+    }
+
+
+def test_gate_fails_when_a_minimum_is_above_the_score(
+    judge_llm: FakeLLM,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("EVAL_MIN_FAITHFULNESS", "0")
+    # The scripted system's precision@5 is about 0.24.
+    monkeypatch.setenv("EVAL_MIN_PRECISION_AT_K", "0.5")
+    get_settings.cache_clear()
+    code, report = run(tmp_path, "--runs", "1", "--gate")
+    assert code == 1
+    assert report["gate"]["passed"] is False
+    out = capsys.readouterr()
+    assert "FAIL precision@k" in out.out
+    assert "Gate failed." in out.err
+
+
+def test_gate_fails_on_a_gated_metric_without_scores(judge_llm: FakeLLM, tmp_path: Path) -> None:
+    code, report = run(tmp_path, "--runs", "1", "--gate")
+    assert code == 1
+    failed = [check["metric"] for check in report["gate"]["checks"] if not check["passed"]]
+    assert failed == ["faithfulness"]
+
+
+def test_no_gate_section_without_the_flag(judge_llm: FakeLLM, tmp_path: Path) -> None:
+    _, report = run(tmp_path, "--runs", "1")
+    assert "gate" not in report
+
+
 def test_table_shows_mean_and_spread_and_dashes_for_unscored() -> None:
     report = {
         "system": "scripted",

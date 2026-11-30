@@ -43,6 +43,17 @@ class Settings(BaseSettings):
     eval_runs: int = Field(default=3, ge=1)
     # The run stops once judge calls have cost this much (USD).
     eval_max_cost_usd: float = Field(default=25.0, gt=0)
+    # Regression gate (python -m evals.run --gate): the run fails when the overall mean of a
+    # metric is below its minimum. 0 turns the check off. Provisional values, to be reset
+    # from the first real baseline (retrieval in Phase B, generation in Phase D).
+    eval_min_recall_at_k: float = Field(default=0.8, ge=0, le=1)
+    # Off: precision@k divides by k, so a case with one source document scores at most 1/k.
+    eval_min_precision_at_k: float = Field(default=0.0, ge=0, le=1)
+    eval_min_mrr: float = Field(default=0.6, ge=0, le=1)
+    eval_min_faithfulness: float = Field(default=0.8, ge=0, le=1)
+    eval_min_answer_relevancy: float = Field(default=0.8, ge=0, le=1)
+    eval_min_correctness: float = Field(default=0.7, ge=0, le=1)
+    eval_min_context_recall: float = Field(default=0.7, ge=0, le=1)
 
 
 @lru_cache(maxsize=1)

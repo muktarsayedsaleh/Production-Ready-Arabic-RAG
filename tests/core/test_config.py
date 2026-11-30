@@ -20,6 +20,13 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "EVAL_JUDGE_MODEL",
         "EVAL_RUNS",
         "EVAL_MAX_COST_USD",
+        "EVAL_MIN_RECALL_AT_K",
+        "EVAL_MIN_PRECISION_AT_K",
+        "EVAL_MIN_MRR",
+        "EVAL_MIN_FAITHFULNESS",
+        "EVAL_MIN_ANSWER_RELEVANCY",
+        "EVAL_MIN_CORRECTNESS",
+        "EVAL_MIN_CONTEXT_RECALL",
     ):
         monkeypatch.delenv(name, raising=False)
     get_settings.cache_clear()
@@ -46,6 +53,13 @@ def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.eval_judge_model == "claude-opus-5-5"
     assert settings.eval_runs == 3
     assert settings.eval_max_cost_usd == 25.0
+    assert settings.eval_min_recall_at_k == 0.8
+    assert settings.eval_min_precision_at_k == 0.0
+    assert settings.eval_min_mrr == 0.6
+    assert settings.eval_min_faithfulness == 0.8
+    assert settings.eval_min_answer_relevancy == 0.8
+    assert settings.eval_min_correctness == 0.7
+    assert settings.eval_min_context_recall == 0.7
 
 
 def test_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -58,6 +72,7 @@ def test_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EVAL_JUDGE_MODEL", "claude-sonnet-5-5")
     monkeypatch.setenv("EVAL_RUNS", "5")
     monkeypatch.setenv("EVAL_MAX_COST_USD", "2.5")
+    monkeypatch.setenv("EVAL_MIN_CORRECTNESS", "0.9")
 
     settings = load()
 
@@ -69,6 +84,7 @@ def test_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.eval_judge_model == "claude-sonnet-5-5"
     assert settings.eval_runs == 5
     assert settings.eval_max_cost_usd == 2.5
+    assert settings.eval_min_correctness == 0.9
 
 
 def test_database_url_is_required() -> None:
@@ -91,8 +107,16 @@ def test_rejects_unknown_llm_provider(monkeypatch: pytest.MonkeyPatch) -> None:
         load()
 
 
-@pytest.mark.parametrize(("name", "value"), [("EVAL_RUNS", "0"), ("EVAL_MAX_COST_USD", "0")])
-def test_rejects_non_positive_eval_limits(
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("EVAL_RUNS", "0"),
+        ("EVAL_MAX_COST_USD", "0"),
+        ("EVAL_MIN_MRR", "-0.1"),
+        ("EVAL_MIN_CORRECTNESS", "1.5"),
+    ],
+)
+def test_rejects_out_of_range_eval_settings(
     monkeypatch: pytest.MonkeyPatch, name: str, value: str
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", DB_URL)

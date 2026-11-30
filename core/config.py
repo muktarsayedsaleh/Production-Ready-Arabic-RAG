@@ -8,7 +8,7 @@ process shares one validated instance.
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import PostgresDsn, SecretStr
+from pydantic import Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LLMProvider = Literal["claude"]
@@ -35,6 +35,14 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
 
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    # Evaluation (python -m evals.run). The judge has its own model so it can differ from
+    # the model under test.
+    eval_judge_model: str = "claude-opus-5-5"
+    # Every case runs this many times; the report gives the mean and spread across runs.
+    eval_runs: int = Field(default=3, ge=1)
+    # The run stops once judge calls have cost this much (USD).
+    eval_max_cost_usd: float = Field(default=25.0, gt=0)
 
 
 @lru_cache(maxsize=1)

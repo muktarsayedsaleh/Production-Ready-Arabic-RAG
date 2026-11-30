@@ -16,10 +16,8 @@ corpus and, when run with `-m live`, scores it with the real judge.
 from dataclasses import dataclass
 from pathlib import Path
 
-from evals.dataset import Case, Document, load_dataset
+from evals.dataset import CASES_DIR, Case, Document, load_dataset
 from evals.wikipedia import CORPUS_DIR
-
-CASES_DIR = Path(__file__).parent / "cases"
 
 CASE_ID = "ar-travel-daily-allowance"
 STALE_DOC_ID = "internal-policy-travel-2025"

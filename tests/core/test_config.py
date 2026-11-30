@@ -17,6 +17,9 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LLM_REFUSAL_FALLBACK",
         "ANTHROPIC_API_KEY",
         "LOG_LEVEL",
+        "EVAL_JUDGE_MODEL",
+        "EVAL_RUNS",
+        "EVAL_MAX_COST_USD",
     ):
         monkeypatch.delenv(name, raising=False)
     get_settings.cache_clear()
@@ -40,6 +43,9 @@ def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.llm_refusal_fallback is True
     assert settings.anthropic_api_key is None
     assert settings.log_level == "INFO"
+    assert settings.eval_judge_model == "claude-opus-5-5"
+    assert settings.eval_runs == 3
+    assert settings.eval_max_cost_usd == 25.0
 
 
 def test_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -49,6 +55,9 @@ def test_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_CACHE_TTL", "1h")
     monkeypatch.setenv("LLM_REFUSAL_FALLBACK", "false")
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("EVAL_JUDGE_MODEL", "claude-sonnet-5-5")
+    monkeypatch.setenv("EVAL_RUNS", "5")
+    monkeypatch.setenv("EVAL_MAX_COST_USD", "2.5")
 
     settings = load()
 
@@ -57,6 +66,9 @@ def test_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.llm_cache_ttl == "1h"
     assert settings.llm_refusal_fallback is False
     assert settings.log_level == "DEBUG"
+    assert settings.eval_judge_model == "claude-sonnet-5-5"
+    assert settings.eval_runs == 5
+    assert settings.eval_max_cost_usd == 2.5
 
 
 def test_database_url_is_required() -> None:
@@ -76,6 +88,17 @@ def test_rejects_unknown_llm_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
 
     with pytest.raises(ValidationError, match="llm_provider"):
+        load()
+
+
+@pytest.mark.parametrize(("name", "value"), [("EVAL_RUNS", "0"), ("EVAL_MAX_COST_USD", "0")])
+def test_rejects_non_positive_eval_limits(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", DB_URL)
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValidationError, match=name.lower()):
         load()
 
 

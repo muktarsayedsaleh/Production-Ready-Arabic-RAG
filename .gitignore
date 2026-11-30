@@ -35,3 +35,6 @@ Icon?
 # Ruff cache
 .ruff_cache/
 .hypothesis/
+
+# Eval reports
+evals/reports/

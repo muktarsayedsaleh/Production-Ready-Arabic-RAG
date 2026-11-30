@@ -43,6 +43,9 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# Tests marked `live` call paid APIs; run them explicitly with `pytest -m live`.
+addopts = "-m 'not live'"
+markers = ["live: calls a paid external API"]
 
 [tool.ruff]
 line-length = 100
